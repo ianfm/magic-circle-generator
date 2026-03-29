@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import { motion } from "framer-motion";
 import { Slider } from "@/components/ui/slider";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -7,11 +7,13 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Download, RotateCcw, Copy, Check } from "lucide-react";
+import { Download, RotateCcw, Copy, Check, ChevronsUpDown } from "lucide-react";
+import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+
 type Symmetry = 4 | 5 | 6 | 8;
 type CoreStyle = "square" | "diamond" | "hex";
-type NodeSymbolFamily = "diamond" | "rosette" | "flame" | "star" | "leaf";
-type CenterSigil = "squareSpiral" | "interlock" | "trident" | "ringEye";
+type CenterSigil = string;
 type PointerStyle = "triangle" | "fork" | "diamond";
 
 type Params = {
@@ -29,9 +31,11 @@ type Params = {
   nodeRingRadius: number;
   coreRadius: number;
   coreStyle: CoreStyle;
-  nodeFamily: NodeSymbolFamily;
   centerSigil: CenterSigil;
   pointerStyle: PointerStyle;
+  nodeSymbols: string[];
+  nodeSymbolScales: number[];
+  centerSymbolScale: number;
   rotateDeg: number;
   showGlyphBand: boolean;
   showTicks: boolean;
@@ -55,9 +59,11 @@ const DEFAULTS: Params = {
   nodeRingRadius: 255,
   coreRadius: 92,
   coreStyle: "square",
-  nodeFamily: "diamond",
   centerSigil: "interlock",
   pointerStyle: "triangle",
+  nodeSymbols: Array(8).fill("diamond"),
+  nodeSymbolScales: Array(8).fill(1),
+  centerSymbolScale: 1,
   rotateDeg: 0,
   showGlyphBand: true,
   showTicks: true,
@@ -107,6 +113,21 @@ function arcPath(cx: number, cy: number, r: number, start: number, end: number) 
   return `M ${p1.x} ${p1.y} A ${r} ${r} 0 ${largeArc} 1 ${p2.x} ${p2.y}`;
 }
 
+function trimLine(p1: { x: number; y: number }, p2: { x: number; y: number }, r1: number, r2: number) {
+  const dx = p2.x - p1.x;
+  const dy = p2.y - p1.y;
+  const dist = Math.sqrt(dx * dx + dy * dy);
+  if (dist <= r1 + r2) return null;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  return {
+    x1: p1.x + ux * r1,
+    y1: p1.y + uy * r1,
+    x2: p2.x - ux * r2,
+    y2: p2.y - uy * r2,
+  };
+}
+
 function runeForIndex(i: number) {
   const shapes = [
     "M -4 6 L -4 -6 L 4 -6",
@@ -121,17 +142,149 @@ function runeForIndex(i: number) {
   return shapes[i % shapes.length];
 }
 
-function NodeSymbol({ family }: { family: NodeSymbolFamily }) {
-  switch (family) {
+const BASE_ICONS: Record<string, string> = {
+  "diamond": "Diamond",
+  "rosette": "Rosette",
+  "flame": "Flame",
+  "star": "Star",
+  "leaf": "Leaf",
+};
+
+const SPECIAL_CENTERS: Record<string, string> = {
+  "squareSpiral": "Square spiral",
+  "interlock": "Interlock",
+  "trident": "Trident",
+  "ringEye": "Ring eye",
+};
+
+function getSymbolLabel(key: string) {
+  if (key in BASE_ICONS) return BASE_ICONS[key];
+  if (key in SPECIAL_CENTERS) return SPECIAL_CENTERS[key];
+  if (key === "none") return "None";
+  return key.replace("mdi", "").replace(/([A-Z])/g, ' $1').trim();
+}
+
+const PATH_CACHE: Record<string, string> = {};
+
+function IconBrowser({ value, onChange }: { value: string, onChange: (v: string, path?: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
+  const [selectedTag, setSelectedTag] = useState<string>("");
+  const [search, setSearch] = useState("");
+  const [icons, setIcons] = useState<any[]>([]);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    if (tags.length === 0) {
+      fetch("/api/tags").then(r => r.json()).then(setTags).catch(e => console.error(e));
+    }
+  }, [tags.length]);
+
+  useEffect(() => {
+    if (!open) return;
+    setLoading(true);
+    const q = new URLSearchParams();
+    if (selectedTag) q.set("tag", selectedTag);
+    if (search) q.set("search", search);
+    q.set("limit", "150");
+
+    fetch(`/api/icons?${q.toString()}`)
+      .then(r => r.json())
+      .then(d => {
+        setIcons(d.items);
+        d.items.forEach((i: any) => { PATH_CACHE[i.id] = i.path; });
+        setLoading(false);
+      })
+      .catch(() => setLoading(false));
+  }, [open, selectedTag, search]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>
+        <Button variant="outline" role="combobox" aria-expanded={open} className="w-full justify-between h-8 text-xs font-normal border-slate-300">
+          <span className="truncate">{getSymbolLabel(value || "none")}</span>
+          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+        </Button>
+      </DialogTrigger>
+      <DialogContent className="max-w-5xl h-[85vh] flex flex-col p-0 gap-0 overflow-hidden bg-slate-50 border-none shadow-2xl sm:rounded-[2rem]">
+        <DialogTitle className="sr-only">Icon Browser</DialogTitle>
+        <DialogDescription className="sr-only">Browse and search for icons</DialogDescription>
+
+        <div className="flex h-full min-h-0">
+          <div className="w-64 border-r border-slate-200 bg-white flex flex-col">
+            <div className="p-4 border-b border-slate-100 flex items-center justify-center bg-slate-50/50">
+              <span className="font-semibold text-slate-700 tracking-tight">Icon Library</span>
+            </div>
+            <div className="overflow-y-auto p-3 flex-1 flex flex-col gap-1">
+              <button onClick={() => setSelectedTag("")} className={cn("text-left px-3 py-2 rounded-xl text-sm transition-colors", !selectedTag ? "bg-indigo-50 text-indigo-700 font-medium" : "hover:bg-slate-100 text-slate-600")}>All Icons</button>
+              {tags.map(t => (
+                <button key={t} onClick={() => setSelectedTag(t)} className={cn("text-left px-3 py-2 rounded-xl text-sm transition-colors", selectedTag === t ? "bg-indigo-50 text-indigo-700 font-medium" : "hover:bg-slate-100 text-slate-600")}>
+                  {t}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 flex flex-col bg-slate-50 relative">
+            <div className="p-6 border-b border-slate-200 bg-white/80 backdrop-blur sticky top-0 z-10">
+              <Input placeholder="Search 7400+ icons..." value={search} onChange={e => setSearch(e.target.value)} className="max-w-md h-12 rounded-2xl bg-white border-slate-300 shadow-sm text-base" />
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-6">
+              {loading ? <div className="text-center text-slate-500 py-12 flex items-center justify-center"><div className="animate-spin w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full mr-3"></div> Loading visuals...</div> : (
+                <div className="grid grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-4 pb-12">
+                  {(!search && !selectedTag) && ["none", ...Object.keys(BASE_ICONS), ...Object.keys(SPECIAL_CENTERS)].map(id => (
+                    <button key={id} onClick={() => { onChange(id); setOpen(false); }} className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md transition-all gap-2 aspect-square text-slate-700 hover:text-indigo-700 group">
+                      <span className="text-[11px] font-medium text-center leading-tight">{getSymbolLabel(id)}</span>
+                    </button>
+                  ))}
+
+                  {icons.map(icon => (
+                    <button key={icon.id} onClick={() => { onChange(icon.id, icon.path); setOpen(false); }} className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md transition-all gap-2 aspect-square text-slate-500 hover:text-indigo-700 group">
+                      <svg viewBox="0 0 24 24" className="w-8 h-8 group-hover:scale-110 transition-transform">
+                        <path d={icon.path} fill="currentColor" />
+                      </svg>
+                      <span className="text-[10px] font-medium text-center leading-tight line-clamp-2 truncate w-full px-1">{icon.name.replace(/-/g, ' ')}</span>
+                    </button>
+                  ))}
+
+                  {icons.length === 0 && !(!search && !selectedTag) && (
+                    <div className="col-span-full py-12 text-center text-slate-500">No icons found. Try a different search.</div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function NodeSymbol({ id, scale }: { id: string; scale: number; }) {
+  if (!id || id === "none") return null;
+
+  const mdiPath = PATH_CACHE[id];
+  if (mdiPath) {
+    return (
+      <g transform={`scale(${scale * 0.9}) translate(-12, -12)`}>
+        <path d={mdiPath} fill="currentColor" stroke="none" />
+      </g>
+    );
+  }
+
+  let content = null;
+  switch (id) {
     case "diamond":
-      return (
+      content = (
         <>
           <path d="M 0 -12 L 12 0 L 0 12 L -12 0 Z" />
           <path d="M -7 0 L 7 0 M 0 -7 L 0 7" />
         </>
       );
+      break;
     case "rosette":
-      return (
+      content = (
         <>
           <circle cx="0" cy="-7" r="5" />
           <circle cx="7" cy="0" r="5" />
@@ -139,23 +292,39 @@ function NodeSymbol({ family }: { family: NodeSymbolFamily }) {
           <circle cx="-7" cy="0" r="5" />
         </>
       );
+      break;
     case "flame":
-      return <path d="M 0 -12 C 7 -6 9 2 0 12 C -9 2 -7 -6 0 -12 Z M 0 -5 C 3 -2 4 2 0 6 C -4 2 -3 -2 0 -5 Z" />;
+      content = <path d="M 0 -12 C 7 -6 9 2 0 12 C -9 2 -7 -6 0 -12 Z M 0 -5 C 3 -2 4 2 0 6 C -4 2 -3 -2 0 -5 Z" />;
+      break;
     case "star":
-      return <path d={starPath(0, 0, 13, 4, 1, -Math.PI / 4)} />;
+      content = <path d={starPath(0, 0, 13, 4, 1, -Math.PI / 4)} />;
+      break;
     case "leaf":
-      return <path d="M 0 -12 C 9 -10 12 0 0 12 C -12 0 -9 -10 0 -12 Z M 0 -10 L 0 10 M 0 0 L 6 -4 M 0 3 L -5 7" />;
+      content = <path d="M 0 -12 C 9 -10 12 0 0 12 C -12 0 -9 -10 0 -12 Z M 0 -10 L 0 10 M 0 0 L 6 -4 M 0 3 L -5 7" />;
+      break;
     default:
       return null;
   }
+  return <g transform={`scale(${scale})`}>{content}</g>;
 }
 
-function CenterSigilGlyph({ type }: { type: CenterSigil }) {
+function CenterSigilGlyph({ type, scale }: { type: string; scale: number }) {
+  const mdiPath = PATH_CACHE[type];
+  if (mdiPath) {
+    return (
+      <g transform={`scale(${scale * 2.5}) translate(-12, -12)`}>
+        <path d={mdiPath} fill="currentColor" stroke="none" />
+      </g>
+    );
+  }
+
+  let content = null;
   switch (type) {
     case "squareSpiral":
-      return <path d="M -26 -26 L 26 -26 L 26 26 L -14 26 L -14 -14 L 14 -14 L 14 14 L 0 14 L 0 0" />;
+      content = <path d="M -26 -26 L 26 -26 L 26 26 L -14 26 L -14 -14 L 14 -14 L 14 14 L 0 14 L 0 0" />;
+      break;
     case "interlock":
-      return (
+      content = (
         <>
           <rect x="-24" y="-24" width="22" height="22" />
           <rect x="2" y="2" width="22" height="22" />
@@ -163,19 +332,23 @@ function CenterSigilGlyph({ type }: { type: CenterSigil }) {
           <path d="M 2 13 L -13 13 L -13 -2" />
         </>
       );
+      break;
     case "trident":
-      return <path d="M 0 24 L 0 -18 M 0 -18 L -10 -6 M 0 -18 L 10 -6 M -12 4 C -6 2 -3 0 0 -4 C 3 0 6 2 12 4" />;
+      content = <path d="M 0 24 L 0 -18 M 0 -18 L -10 -6 M 0 -18 L 10 -6 M -12 4 C -6 2 -3 0 0 -4 C 3 0 6 2 12 4" />;
+      break;
     case "ringEye":
-      return (
+      content = (
         <>
           <ellipse cx="0" cy="0" rx="24" ry="14" />
           <circle cx="0" cy="0" r="6" />
           <path d="M -18 0 Q 0 -14 18 0 Q 0 14 -18 0 Z" />
         </>
       );
+      break;
     default:
       return null;
   }
+  return <g transform={`scale(${scale})`}>{content}</g>;
 }
 
 function Pointer({ style }: { style: PointerStyle }) {
@@ -207,9 +380,10 @@ function MagicSeal({ params }: { params: Params }) {
     nodeRingRadius,
     coreRadius,
     coreStyle,
-    nodeFamily,
     centerSigil,
     pointerStyle,
+    nodeSymbols,
+    nodeSymbolScales,
     rotateDeg,
     showGlyphBand,
     showTicks,
@@ -235,8 +409,18 @@ function MagicSeal({ params }: { params: Params }) {
   const nodePoints = nodeAngles.map((a) => polar(cx, cy, nodeRingRadius, a));
 
   const structuralSkip = symmetry === 4 ? 1 : 2;
-  const structuralPolygon = polygonPoints(cx, cy, nodeRingRadius, symmetry, rot);
-  const structuralStar = symmetry > 4 ? starPath(cx, cy, nodeRingRadius, symmetry, structuralSkip, rot) : null;
+
+  const structuralPolygonLines = range(symmetry).map(i => {
+    const p1 = nodePoints[i];
+    const p2 = nodePoints[(i + 1) % symmetry];
+    return trimLine(p1, p2, nodeRadius, nodeRadius);
+  }).filter((l): l is NonNullable<typeof l> => l !== null);
+
+  const structuralStarLines = symmetry > 4 ? range(symmetry).map(i => {
+    const p1 = nodePoints[i];
+    const p2 = nodePoints[(i + structuralSkip) % symmetry];
+    return trimLine(p1, p2, nodeRadius, nodeRadius);
+  }).filter((l): l is NonNullable<typeof l> => l !== null) : [];
 
   const corePolygonPoints =
     coreStyle === "hex"
@@ -305,12 +489,18 @@ function MagicSeal({ params }: { params: Params }) {
             <line key={i} x1={t.p1.x} y1={t.p1.y} x2={t.p2.x} y2={t.p2.y} strokeWidth={lineMinor} opacity={0.8} />
           ))}
 
-        <polygon points={structuralPolygon} strokeWidth={lineMain} />
-        {structuralStar && <path d={structuralStar} strokeWidth={lineMain} opacity={0.95} />}
-
-        {nodePoints.map((p, i) => (
-          <line key={`spoke-${i}`} x1={cx} y1={cy} x2={p.x} y2={p.y} strokeWidth={lineMinor} opacity={0.6} />
+        {structuralPolygonLines.map((l, i) => (
+          <line key={`poly-${i}`} {...l} strokeWidth={lineMain} />
         ))}
+        {structuralStarLines.map((l, i) => (
+          <line key={`star-${i}`} {...l} strokeWidth={lineMain} opacity={0.95} />
+        ))}
+
+        {nodeAngles.map((_, i) => {
+          const l = trimLine({ x: cx, y: cy }, nodePoints[i], coreRadius, nodeRadius);
+          if (!l) return null;
+          return <line key={`spoke-${i}`} {...l} strokeWidth={lineMinor} opacity={0.6} />;
+        })}
 
         {rings.innerRings.map((r, i) =>
           breakInnerRing && i === 0 ? (
@@ -330,7 +520,7 @@ function MagicSeal({ params }: { params: Params }) {
             <circle cx="0" cy="0" r={nodeRadius} strokeWidth={lineMain} />
             <circle cx="0" cy="0" r={nodeRadius - 8} strokeWidth={lineMinor} />
             <g strokeWidth={lineMinor}>
-              <NodeSymbol family={nodeFamily} />
+              <NodeSymbol id={nodeSymbols[i % nodeSymbols.length]} scale={nodeSymbolScales[i % nodeSymbolScales.length]} />
             </g>
           </g>
         ))}
@@ -348,11 +538,9 @@ function MagicSeal({ params }: { params: Params }) {
 
         <polygon points={corePolygonPoints} strokeWidth={lineMain} />
         <polygon points={coreInnerPolygonPoints} strokeWidth={lineMain} />
-        <circle cx={cx} cy={cy} r={coreRadius * 0.42} strokeWidth={lineMinor} />
-        <circle cx={cx} cy={cy} r={coreRadius * 0.22} strokeWidth={lineMinor} />
 
         <g transform={`translate(${cx} ${cy})`} strokeWidth={lineMain}>
-          <CenterSigilGlyph type={centerSigil} />
+          <CenterSigilGlyph type={centerSigil} scale={params.centerSymbolScale} />
         </g>
 
         {showGlyphBand &&
@@ -374,32 +562,107 @@ function MagicSeal({ params }: { params: Params }) {
   );
 }
 
-function downloadSvg() {
+function getSvgString(): string | null {
   const svg = document.getElementById("magic-seal-svg");
-  if (!svg) return;
+  if (!svg) return null;
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+
+  // Set explicit pixel dimensions on the clone to guarantee sharp canvas rasterization
+  // and prevent bounding box clipping caused by relative CSS widths like "100%"
+  clone.setAttribute("width", "1800");
+  clone.setAttribute("height", "1800");
+
   const serializer = new XMLSerializer();
-  const source = serializer.serializeToString(svg);
-  const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
+  return serializer.serializeToString(clone);
+}
+
+async function getPngBlob(): Promise<Blob | null> {
+  const svgString = getSvgString();
+  if (!svgString) return null;
+
+  return new Promise((resolve) => {
+    const canvas = document.createElement("canvas");
+    // 1800x1800 output matches the explicit width/height injected above (2x base size of 900)
+    canvas.width = 1800;
+    canvas.height = 1800;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return resolve(null);
+
+    // Fill white background for the PNG
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const img = new Image();
+    const blob = new Blob([svgString], { type: "image/svg+xml;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    img.onload = () => {
+      ctx.drawImage(img, 0, 0, 1800, 1800);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((b) => resolve(b), "image/png");
+    };
+    img.src = url;
+  });
+}
+
+async function downloadFile(format: "svg" | "png", baseName: string) {
+  let blob: Blob | null = null;
+  if (format === "svg") {
+    const svgStr = getSvgString();
+    if (svgStr) blob = new Blob([svgStr], { type: "image/svg+xml;charset=utf-8" });
+  } else {
+    blob = await getPngBlob();
+  }
+
+  if (!blob) return;
+
+  const fileName = `${baseName}.${format}`;
+
+  try {
+    if ("showSaveFilePicker" in window) {
+      const handle = await (window as any).showSaveFilePicker({
+        suggestedName: fileName,
+        types: [
+          {
+            description: format === "svg" ? "SVG Vector Image" : "PNG Raster Image",
+            accept: {
+              [`image/${format === "svg" ? "svg+xml" : "png"}`]: [`.${format}`],
+            },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return;
+    }
+  } catch (err: any) {
+    if (err.name === "AbortError") return;
+    console.error("FS API failed, falling back", err);
+  }
+
+  // Fallback download method
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
-  a.download = "magic-seal.svg";
+  a.download = fileName;
   document.body.appendChild(a);
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
 }
 
-async function copySvg() {
-  const svg = document.getElementById("magic-seal-svg");
-  if (!svg) return;
-  const serializer = new XMLSerializer();
-  const source = serializer.serializeToString(svg);
+async function copyPng() {
+  const blob = await getPngBlob();
+  if (!blob) return false;
   try {
-    await navigator.clipboard.writeText(source);
+    await navigator.clipboard.write([
+      new ClipboardItem({
+        [blob.type]: blob
+      })
+    ]);
     return true;
   } catch (err) {
-    console.error("Failed to copy SVG: ", err);
+    console.error("Failed to copy image to clipboard", err);
     return false;
   }
 }
@@ -407,37 +670,47 @@ async function copySvg() {
 export default function MagicCircleGenerator() {
   const [params, setParams] = useState<Params>(DEFAULTS);
   const [copied, setCopied] = useState(false);
+  const [fileName, setFileName] = useState("magic-circle");
 
   const setNumber = <K extends keyof Params>(key: K, value: Params[K]) => {
     setParams((p) => ({ ...p, [key]: value }));
   };
 
+  const [zoom, setZoom] = useState(1);
+
   const handleCopy = async () => {
-    const success = await copySvg();
+    const success = await copyPng();
     if (success) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
     }
   };
 
+  const handleWheel = (e: React.WheelEvent) => {
+    setZoom((z) => Math.min(Math.max(0.1, z - e.deltaY * 0.0015), 5));
+  };
+
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 p-6">
-      <div className="mx-auto grid max-w-7xl gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
-        <Card className="rounded-3xl border-slate-200 bg-white text-slate-900 shadow-xl">
+    <div className="h-screen w-screen overflow-hidden bg-slate-50 text-slate-900 flex flex-col lg:flex-row">
+      <div className="w-full lg:w-[420px] h-full overflow-y-auto p-4 lg:p-6 border-r border-slate-200 bg-slate-50 shrink-0 shadow-[4px_0_24px_-12px_rgba(0,0,0,0.1)] z-10">
+        <Card className="rounded-3xl border-slate-200 bg-white text-slate-900 shadow-sm border-none lg:shadow-xl lg:border-solid">
           <CardHeader>
             <CardTitle className="text-xl font-semibold tracking-tight">Magic Circle Generator</CardTitle>
           </CardHeader>
           <CardContent className="space-y-6">
-            <div className="grid grid-cols-3 gap-2">
-              <Button className="rounded-2xl" onClick={() => setParams(DEFAULTS)} variant="secondary">
-                <RotateCcw className="mr-2 h-4 w-4" /> Reset
+            <div className="grid grid-cols-2 gap-2">
+              <Button className="rounded-2xl" onClick={() => downloadFile("svg", fileName)} variant="secondary">
+                <Download className="mr-2 h-4 w-4" /> SVG
               </Button>
-              <Button className="rounded-2xl" onClick={downloadSvg} variant="secondary">
-                <Download className="mr-2 h-4 w-4" /> Download
+              <Button className="rounded-2xl" onClick={() => downloadFile("png", fileName)} variant="secondary">
+                <Download className="mr-2 h-4 w-4" /> PNG
               </Button>
               <Button className="rounded-2xl bg-slate-100 text-slate-900 hover:bg-slate-200" onClick={handleCopy}>
                 {copied ? <Check className="mr-2 h-4 w-4" /> : <Copy className="mr-2 h-4 w-4" />}
-                {copied ? "Copied" : "Copy SVG"}
+                {copied ? "Copied Png!" : "Copy PNG"}
+              </Button>
+              <Button className="rounded-2xl" onClick={() => setParams(DEFAULTS)} variant="outline">
+                <RotateCcw className="mr-2 h-4 w-4" /> Reset
               </Button>
             </div>
 
@@ -469,31 +742,6 @@ export default function MagicCircleGenerator() {
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label>Node family</Label>
-                <Select value={params.nodeFamily} onValueChange={(v) => setNumber("nodeFamily", v as NodeSymbolFamily)}>
-                  <SelectTrigger className="rounded-2xl border-slate-300 bg-white"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="diamond">Diamond</SelectItem>
-                    <SelectItem value="rosette">Rosette</SelectItem>
-                    <SelectItem value="flame">Flame</SelectItem>
-                    <SelectItem value="star">Star</SelectItem>
-                    <SelectItem value="leaf">Leaf</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Center sigil</Label>
-                <Select value={params.centerSigil} onValueChange={(v) => setNumber("centerSigil", v as CenterSigil)}>
-                  <SelectTrigger className="rounded-2xl border-slate-300 bg-white"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="interlock">Interlock</SelectItem>
-                    <SelectItem value="squareSpiral">Square spiral</SelectItem>
-                    <SelectItem value="trident">Trident</SelectItem>
-                    <SelectItem value="ringEye">Ring eye</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
                 <Label>Pointer style</Label>
                 <Select value={params.pointerStyle} onValueChange={(v) => setNumber("pointerStyle", v as PointerStyle)}>
                   <SelectTrigger className="rounded-2xl border-slate-300 bg-white"><SelectValue /></SelectTrigger>
@@ -504,6 +752,36 @@ export default function MagicCircleGenerator() {
                   </SelectContent>
                 </Select>
               </div>
+              <div className="col-span-2 space-y-2">
+                <Label>Center sigil</Label>
+                <IconBrowser
+                  value={params.centerSigil}
+                  onChange={(v) => setNumber("centerSigil", v)}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-4 pt-4 border-t border-slate-200">
+              <Label className="text-slate-700 font-medium">Individual Node Symbols</Label>
+              <div className="grid gap-3">
+                {range(params.symmetry).map(i => (
+                  <div key={i} className="grid grid-cols-[1fr_120px] gap-3 items-center rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                    <IconBrowser
+                      value={params.nodeSymbols[i] || "none"}
+                      onChange={(v) => {
+                        const newSyms = [...params.nodeSymbols];
+                        newSyms[i] = v;
+                        setNumber("nodeSymbols", newSyms);
+                      }}
+                    />
+                    <Slider value={[params.nodeSymbolScales[i] ?? 1]} min={0.5} max={3} step={0.1} onValueChange={([v]) => {
+                      const newScales = [...params.nodeSymbolScales];
+                      newScales[i] = v;
+                      setNumber("nodeSymbolScales", newScales);
+                    }} />
+                  </div>
+                ))}
+              </div>
             </div>
 
             <SliderRow label="Outer radius" value={params.outerRadius} min={220} max={420} step={2} onChange={(v) => setNumber("outerRadius", v)} />
@@ -513,6 +791,7 @@ export default function MagicCircleGenerator() {
             <SliderRow label="Node ring radius" value={params.nodeRingRadius} min={150} max={300} step={1} onChange={(v) => setNumber("nodeRingRadius", v)} />
             <SliderRow label="Node radius" value={params.nodeRadius} min={20} max={70} step={1} onChange={(v) => setNumber("nodeRadius", v)} />
             <SliderRow label="Core radius" value={params.coreRadius} min={40} max={140} step={1} onChange={(v) => setNumber("coreRadius", v)} />
+            <SliderRow label="Center symbol size" value={params.centerSymbolScale} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("centerSymbolScale", v)} />
             <SliderRow label="Main line" value={params.lineMain} min={1} max={6} step={0.2} onChange={(v) => setNumber("lineMain", v)} />
             <SliderRow label="Minor line" value={params.lineMinor} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("lineMinor", v)} />
             <SliderRow label="Rotate" value={params.rotateDeg} min={0} max={360} step={1} onChange={(v) => setNumber("rotateDeg", v)} />
@@ -533,17 +812,30 @@ export default function MagicCircleGenerator() {
             </div>
 
             <div className="space-y-2">
-              <Label className="text-slate-700 font-medium">SVG file name</Label>
-              <Input value="magic-seal.svg" readOnly className="rounded-2xl border-slate-300 bg-white" />
+              <Label className="text-slate-700 font-medium">Export file name</Label>
+              <Input value={fileName} onChange={(e) => setFileName(e.target.value)} className="rounded-2xl border-slate-300 bg-white" />
             </div>
           </CardContent>
         </Card>
+      </div>
+
+      <div
+        className="flex-1 h-full relative overflow-hidden bg-slate-100 flex items-center justify-center cursor-move"
+        onWheel={handleWheel}
+      >
+        <div className="absolute top-6 right-6 z-20 flex gap-2">
+          <Button variant="outline" size="sm" className="bg-white/80 backdrop-blur" onClick={() => setZoom(1)}>
+            Reset View
+          </Button>
+        </div>
 
         <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35 }}
-          className="flex items-center justify-center rounded-[2rem] border border-slate-200 bg-white p-4 shadow-xl"
+          drag
+          dragConstraints={{ left: -2000, right: 2000, top: -2000, bottom: 2000 }}
+          dragElastic={0}
+          dragMomentum={false}
+          style={{ scale: zoom }}
+          className="flex items-center justify-center rounded-[2rem] border border-slate-200 bg-white p-4 shadow-2xl active:cursor-grabbing"
         >
           <MagicSeal params={params} />
         </motion.div>
