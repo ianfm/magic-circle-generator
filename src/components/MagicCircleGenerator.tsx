@@ -7,9 +7,16 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Download, RotateCcw, Copy, Check, ChevronsUpDown } from "lucide-react";
+import { Download, RotateCcw, Copy, Check, ChevronsUpDown, Save, Trash2, Star } from "lucide-react";
 import { Dialog, DialogContent, DialogTrigger, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+
+type SavedDesign = {
+  id: string;
+  name: string;
+  timestamp: number;
+  params: Params;
+};
 
 type Symmetry = 4 | 5 | 6 | 8;
 type CoreStyle = "square" | "diamond" | "hex";
@@ -174,6 +181,30 @@ function IconBrowser({ value, onChange }: { value: string, onChange: (v: string,
   const [icons, setIcons] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
 
+  const [favorites, setFavorites] = useState<any[]>(() => {
+    try {
+      const favs = localStorage.getItem("magicCircleIconFavorites");
+      return favs ? JSON.parse(favs) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem("magicCircleIconFavorites", JSON.stringify(favorites));
+  }, [favorites]);
+
+  const toggleFavorite = (icon: any) => {
+    setFavorites(prev => {
+      const isFav = prev.some(f => f.id === icon.id);
+      if (isFav) {
+        return prev.filter(f => f.id !== icon.id);
+      } else {
+        return [...prev, icon];
+      }
+    });
+  };
+
   useEffect(() => {
     if (tags.length === 0) {
       fetch("/api/tags").then(r => r.json()).then(setTags).catch(e => console.error(e));
@@ -182,6 +213,8 @@ function IconBrowser({ value, onChange }: { value: string, onChange: (v: string,
 
   useEffect(() => {
     if (!open) return;
+    if (selectedTag === "favorites") return;
+
     setLoading(true);
     const q = new URLSearchParams();
     if (selectedTag) q.set("tag", selectedTag);
@@ -197,6 +230,17 @@ function IconBrowser({ value, onChange }: { value: string, onChange: (v: string,
       })
       .catch(() => setLoading(false));
   }, [open, selectedTag, search]);
+
+  useEffect(() => {
+    if (open && selectedTag === "favorites") {
+      setLoading(false);
+      let filtered = favorites;
+      if (search) {
+        filtered = favorites.filter(f => f.name.toLowerCase().includes(search.toLowerCase()) || f.id.toLowerCase().includes(search.toLowerCase()));
+      }
+      setIcons(filtered);
+    }
+  }, [open, selectedTag, search, favorites]);
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
@@ -217,6 +261,9 @@ function IconBrowser({ value, onChange }: { value: string, onChange: (v: string,
             </div>
             <div className="overflow-y-auto p-3 flex-1 flex flex-col gap-1">
               <button onClick={() => setSelectedTag("")} className={cn("text-left px-3 py-2 rounded-xl text-sm transition-colors", !selectedTag ? "bg-indigo-50 text-indigo-700 font-medium" : "hover:bg-slate-100 text-slate-600")}>All Icons</button>
+              <button onClick={() => setSelectedTag("favorites")} className={cn("text-left px-3 py-2 rounded-xl text-sm transition-colors flex justify-between items-center", selectedTag === "favorites" ? "bg-amber-50 text-amber-700 font-medium" : "hover:bg-slate-100 text-slate-600")}>
+                Favorites {favorites.length > 0 && <span className="bg-slate-200/60 text-slate-500 text-[10px] px-2 py-0.5 rounded-full">{favorites.length}</span>}
+              </button>
               {tags.map(t => (
                 <button key={t} onClick={() => setSelectedTag(t)} className={cn("text-left px-3 py-2 rounded-xl text-sm transition-colors", selectedTag === t ? "bg-indigo-50 text-indigo-700 font-medium" : "hover:bg-slate-100 text-slate-600")}>
                   {t}
@@ -239,14 +286,22 @@ function IconBrowser({ value, onChange }: { value: string, onChange: (v: string,
                     </button>
                   ))}
 
-                  {icons.map(icon => (
-                    <button key={icon.id} onClick={() => { onChange(icon.id, icon.path); setOpen(false); }} className="flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md transition-all gap-2 aspect-square text-slate-500 hover:text-indigo-700 group">
-                      <svg viewBox="0 0 24 24" className="w-8 h-8 group-hover:scale-110 transition-transform">
-                        <path d={icon.path} fill="currentColor" />
-                      </svg>
-                      <span className="text-[10px] font-medium text-center leading-tight line-clamp-2 truncate w-full px-1">{icon.name.replace(/-/g, ' ')}</span>
-                    </button>
-                  ))}
+                  {icons.map(icon => {
+                    const isFav = favorites.some(f => f.id === icon.id);
+                    return (
+                      <div key={icon.id} className="relative group">
+                        <button onClick={() => { onChange(icon.id, icon.path); setOpen(false); }} className="w-full h-full flex flex-col items-center justify-center p-3 rounded-2xl border border-slate-200 bg-white hover:border-indigo-300 hover:shadow-md transition-all gap-2 aspect-square text-slate-500 hover:text-indigo-700">
+                          <svg viewBox="0 0 24 24" className="w-8 h-8 group-hover:scale-110 transition-transform">
+                            <path d={icon.path} fill="currentColor" />
+                          </svg>
+                          <span className="text-[10px] font-medium text-center leading-tight line-clamp-2 truncate w-full px-1">{icon.name.replace(/-/g, ' ')}</span>
+                        </button>
+                        <button onClick={(e) => { e.stopPropagation(); toggleFavorite(icon); }} className={cn("absolute top-1 right-1 p-1.5 rounded-full transition-opacity cursor-pointer", isFav ? "opacity-100 text-amber-500 hover:bg-amber-50" : "opacity-0 group-hover:opacity-100 text-slate-300 hover:text-amber-500 hover:bg-slate-100")}>
+                          <Star className="w-4 h-4" strokeWidth={isFav ? 0 : 2} fill={isFav ? "currentColor" : "none"} />
+                        </button>
+                      </div>
+                    )
+                  })}
 
                   {icons.length === 0 && !(!search && !selectedTag) && (
                     <div className="col-span-full py-12 text-center text-slate-500">No icons found. Try a different search.</div>
@@ -672,6 +727,38 @@ export default function MagicCircleGenerator() {
   const [copied, setCopied] = useState(false);
   const [fileName, setFileName] = useState("magic-circle");
 
+  const [savedDesigns, setSavedDesigns] = useState<SavedDesign[]>(() => {
+    try {
+      const saved = localStorage.getItem("magicCircleDesigns");
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    localStorage.setItem("magicCircleDesigns", JSON.stringify(savedDesigns));
+  }, [savedDesigns]);
+
+  const handleSaveDesign = () => {
+    const newDesign: SavedDesign = {
+      id: Date.now().toString(36) + Math.random().toString(36).slice(2),
+      name: fileName || "Untitled Design",
+      timestamp: Date.now(),
+      params: { ...params }
+    };
+    setSavedDesigns(prev => [newDesign, ...prev].slice(0, 50));
+  };
+
+  const handleLoadDesign = (designParams: Params, designName: string) => {
+    setParams(designParams);
+    setFileName(designName);
+  };
+
+  const handleDeleteDesign = (id: string) => {
+    setSavedDesigns(prev => prev.filter(d => d.id !== id));
+  };
+
   const setNumber = <K extends keyof Params>(key: K, value: Params[K]) => {
     setParams((p) => ({ ...p, [key]: value }));
   };
@@ -714,33 +801,50 @@ export default function MagicCircleGenerator() {
               </Button>
             </div>
 
-            <div className="space-y-2">
-              <Label className="text-slate-700 font-medium">Symmetry</Label>
-              <Select value={String(params.symmetry)} onValueChange={(v) => setNumber("symmetry", Number(v) as Symmetry)}>
-                <SelectTrigger className="rounded-2xl border-slate-300 bg-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="4">4</SelectItem>
-                  <SelectItem value="5">5</SelectItem>
-                  <SelectItem value="6">6</SelectItem>
-                  <SelectItem value="8">8</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
+            <ControlSection title="Global Settings">
               <div className="space-y-2">
-                <Label>Core style</Label>
-                <Select value={params.coreStyle} onValueChange={(v) => setNumber("coreStyle", v as CoreStyle)}>
-                  <SelectTrigger className="rounded-2xl border-slate-300 bg-white"><SelectValue /></SelectTrigger>
+                <Label className="text-slate-700 font-medium">Symmetry</Label>
+                <Select value={String(params.symmetry)} onValueChange={(v) => setNumber("symmetry", Number(v) as Symmetry)}>
+                  <SelectTrigger className="rounded-2xl border-slate-300 bg-white">
+                    <SelectValue />
+                  </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="square">Square</SelectItem>
-                    <SelectItem value="diamond">Diamond</SelectItem>
-                    <SelectItem value="hex">Hex</SelectItem>
+                    <SelectItem value="4">4</SelectItem>
+                    <SelectItem value="5">5</SelectItem>
+                    <SelectItem value="6">6</SelectItem>
+                    <SelectItem value="8">8</SelectItem>
                   </SelectContent>
                 </Select>
               </div>
+              <SliderRow label="Rotate" value={params.rotateDeg} min={0} max={360} step={1} onChange={(v) => setNumber("rotateDeg", v)} />
+              <SliderRow label="Main line" value={params.lineMain} min={1} max={6} step={0.2} onChange={(v) => setNumber("lineMain", v)} />
+              <SliderRow label="Minor line" value={params.lineMinor} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("lineMinor", v)} />
+              <ToggleRow label="Show guides" checked={params.showGuides} onChange={(v) => setNumber("showGuides", v)} />
+            </ControlSection>
+
+            <ControlSection title="Core Elements">
+              <div className="grid grid-cols-2 gap-4">
+                <div className="space-y-2">
+                  <Label>Core style</Label>
+                  <Select value={params.coreStyle} onValueChange={(v) => setNumber("coreStyle", v as CoreStyle)}>
+                    <SelectTrigger className="rounded-2xl border-slate-300 bg-white"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="square">Square</SelectItem>
+                      <SelectItem value="diamond">Diamond</SelectItem>
+                      <SelectItem value="hex">Hex</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-2">
+                  <Label>Center sigil</Label>
+                  <IconBrowser value={params.centerSigil} onChange={(v) => setNumber("centerSigil", v)} />
+                </div>
+              </div>
+              <SliderRow label="Core radius" value={params.coreRadius} min={40} max={140} step={1} onChange={(v) => setNumber("coreRadius", v)} />
+              <SliderRow label="Center symbol size" value={params.centerSymbolScale} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("centerSymbolScale", v)} />
+            </ControlSection>
+
+            <ControlSection title="Node Elements">
               <div className="space-y-2">
                 <Label>Pointer style</Label>
                 <Select value={params.pointerStyle} onValueChange={(v) => setNumber("pointerStyle", v as PointerStyle)}>
@@ -752,69 +856,83 @@ export default function MagicCircleGenerator() {
                   </SelectContent>
                 </Select>
               </div>
-              <div className="col-span-2 space-y-2">
-                <Label>Center sigil</Label>
-                <IconBrowser
-                  value={params.centerSigil}
-                  onChange={(v) => setNumber("centerSigil", v)}
-                />
+              <SliderRow label="Node ring radius" value={params.nodeRingRadius} min={150} max={300} step={1} onChange={(v) => setNumber("nodeRingRadius", v)} />
+              <SliderRow label="Node radius" value={params.nodeRadius} min={20} max={70} step={1} onChange={(v) => setNumber("nodeRadius", v)} />
+
+              <div className="space-y-3 pt-2">
+                <Label className="text-slate-700 font-medium">Individual Node Symbols</Label>
+                <div className="grid gap-3">
+                  {range(params.symmetry).map(i => (
+                    <div key={i} className="grid grid-cols-[1fr_120px] gap-3 items-center rounded-2xl border border-slate-200 bg-slate-50 p-3">
+                      <IconBrowser
+                        value={params.nodeSymbols[i] || "none"}
+                        onChange={(v) => {
+                          const newSyms = [...params.nodeSymbols];
+                          newSyms[i] = v;
+                          setNumber("nodeSymbols", newSyms);
+                        }}
+                      />
+                      <Slider value={[params.nodeSymbolScales[i] ?? 1]} min={0.5} max={3} step={0.1} onValueChange={([v]) => {
+                        const newScales = [...params.nodeSymbolScales];
+                        newScales[i] = v;
+                        setNumber("nodeSymbolScales", newScales);
+                      }} />
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
+            </ControlSection>
 
-            <div className="space-y-4 pt-4 border-t border-slate-200">
-              <Label className="text-slate-700 font-medium">Individual Node Symbols</Label>
-              <div className="grid gap-3">
-                {range(params.symmetry).map(i => (
-                  <div key={i} className="grid grid-cols-[1fr_120px] gap-3 items-center rounded-2xl border border-slate-200 bg-slate-50 p-3">
-                    <IconBrowser
-                      value={params.nodeSymbols[i] || "none"}
-                      onChange={(v) => {
-                        const newSyms = [...params.nodeSymbols];
-                        newSyms[i] = v;
-                        setNumber("nodeSymbols", newSyms);
-                      }}
-                    />
-                    <Slider value={[params.nodeSymbolScales[i] ?? 1]} min={0.5} max={3} step={0.1} onValueChange={([v]) => {
-                      const newScales = [...params.nodeSymbolScales];
-                      newScales[i] = v;
-                      setNumber("nodeSymbolScales", newScales);
-                    }} />
-                  </div>
-                ))}
+            <ControlSection title="Inner Rings">
+              <SliderRow label="Inner rings count" value={params.innerRingCount} min={1} max={5} step={1} onChange={(v) => setNumber("innerRingCount", v)} />
+              <div className="grid grid-cols-2 gap-4 mt-2">
+                <ToggleRow label="Inner arcs" checked={params.showInnerArcs} onChange={(v) => setNumber("showInnerArcs", v)} />
+                <ToggleRow label="Broken ring" checked={params.breakInnerRing} onChange={(v) => setNumber("breakInnerRing", v)} />
               </div>
-            </div>
+            </ControlSection>
 
-            <SliderRow label="Outer radius" value={params.outerRadius} min={220} max={420} step={2} onChange={(v) => setNumber("outerRadius", v)} />
-            <SliderRow label="Outer band" value={params.outerBand} min={8} max={40} step={1} onChange={(v) => setNumber("outerBand", v)} />
-            <SliderRow label="Glyph count" value={params.glyphCount} min={12} max={96} step={1} onChange={(v) => setNumber("glyphCount", v)} />
-            <SliderRow label="Inner rings" value={params.innerRingCount} min={1} max={5} step={1} onChange={(v) => setNumber("innerRingCount", v)} />
-            <SliderRow label="Node ring radius" value={params.nodeRingRadius} min={150} max={300} step={1} onChange={(v) => setNumber("nodeRingRadius", v)} />
-            <SliderRow label="Node radius" value={params.nodeRadius} min={20} max={70} step={1} onChange={(v) => setNumber("nodeRadius", v)} />
-            <SliderRow label="Core radius" value={params.coreRadius} min={40} max={140} step={1} onChange={(v) => setNumber("coreRadius", v)} />
-            <SliderRow label="Center symbol size" value={params.centerSymbolScale} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("centerSymbolScale", v)} />
-            <SliderRow label="Main line" value={params.lineMain} min={1} max={6} step={0.2} onChange={(v) => setNumber("lineMain", v)} />
-            <SliderRow label="Minor line" value={params.lineMinor} min={0.5} max={3} step={0.1} onChange={(v) => setNumber("lineMinor", v)} />
-            <SliderRow label="Rotate" value={params.rotateDeg} min={0} max={360} step={1} onChange={(v) => setNumber("rotateDeg", v)} />
-
-            <div className="grid grid-cols-2 gap-4 pt-2">
-              <ToggleRow label="Glyph band" checked={params.showGlyphBand} onChange={(v) => setNumber("showGlyphBand", v)} />
-              <ToggleRow label="Ticks" checked={params.showTicks} onChange={(v) => setNumber("showTicks", v)} />
-              <ToggleRow label="Inner arcs" checked={params.showInnerArcs} onChange={(v) => setNumber("showInnerArcs", v)} />
-              <ToggleRow label="Broken ring" checked={params.breakInnerRing} onChange={(v) => setNumber("breakInnerRing", v)} />
-              <ToggleRow label="Guides" checked={params.showGuides} onChange={(v) => setNumber("showGuides", v)} />
-            </div>
-
-            <div className="space-y-2 pt-2">
-              <Label className="text-slate-700 font-medium">Suggested workflow</Label>
-              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3 text-sm text-slate-600 leading-relaxed">
-                Start with structure only. Tune symmetry, outer radius, node ring radius, and core radius. Then enable glyphs. Export SVG and simplify further for engraving.
+            <ControlSection title="Outer Band & Glyphs">
+              <SliderRow label="Outer radius" value={params.outerRadius} min={220} max={420} step={2} onChange={(v) => setNumber("outerRadius", v)} />
+              <SliderRow label="Outer band width" value={params.outerBand} min={8} max={40} step={1} onChange={(v) => setNumber("outerBand", v)} />
+              <SliderRow label="Glyph count" value={params.glyphCount} min={12} max={96} step={1} onChange={(v) => setNumber("glyphCount", v)} />
+              <div className="grid grid-cols-2 gap-4 mt-2">
+                <ToggleRow label="Glyph band" checked={params.showGlyphBand} onChange={(v) => setNumber("showGlyphBand", v)} />
+                <ToggleRow label="Ticks" checked={params.showTicks} onChange={(v) => setNumber("showTicks", v)} />
               </div>
-            </div>
+            </ControlSection>
 
-            <div className="space-y-2">
-              <Label className="text-slate-700 font-medium">Export file name</Label>
-              <Input value={fileName} onChange={(e) => setFileName(e.target.value)} className="rounded-2xl border-slate-300 bg-white" />
-            </div>
+            <ControlSection title="Export Data">
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <Label className="text-slate-700 font-medium">Export file name</Label>
+                  <Input value={fileName} onChange={(e) => setFileName(e.target.value)} className="rounded-2xl border-slate-300 bg-white" />
+                </div>
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 leading-relaxed shadow-sm">
+                  <strong>Tip:</strong> Start with global structure. Tune symmetry, outer radius, node ring radius, and core radius. Then enable glyphs and detailing.
+                </div>
+              </div>
+            </ControlSection>
+
+            <ControlSection title="Saved Designs">
+              <Button className="rounded-2xl w-full" onClick={handleSaveDesign} variant="outline">
+                <Save className="mr-2 h-4 w-4" /> Save Current Design
+              </Button>
+              {savedDesigns.length > 0 && (
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-2 mt-4 scrollbar-thin scrollbar-thumb-slate-200 scrollbar-track-transparent">
+                  {savedDesigns.map((design) => (
+                    <div key={design.id} className="flex items-center justify-between p-3 rounded-xl border border-slate-200 bg-white shadow-sm hover:border-indigo-300 transition-colors group">
+                      <div className="flex-1 min-w-0 mr-3 cursor-pointer" onClick={() => handleLoadDesign(design.params, design.name)}>
+                        <div className="text-sm font-medium text-slate-800 truncate group-hover:text-indigo-700 transition-colors">{design.name}</div>
+                        <div className="text-xs text-slate-500">{new Date(design.timestamp).toLocaleString()}</div>
+                      </div>
+                      <Button variant="ghost" size="icon" className="h-8 w-8 text-slate-400 hover:text-red-600 hover:bg-red-50 shrink-0" onClick={() => handleDeleteDesign(design.id)}>
+                        <Trash2 className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </ControlSection>
           </CardContent>
         </Card>
       </div>
@@ -840,6 +958,15 @@ export default function MagicCircleGenerator() {
           <MagicSeal params={params} />
         </motion.div>
       </div>
+    </div>
+  );
+}
+
+function ControlSection({ title, children }: { title: string, children: React.ReactNode }) {
+  return (
+    <div className="space-y-4 pt-6 border-t border-slate-200 mt-2">
+      <h3 className="font-semibold text-slate-800 tracking-tight text-lg flex items-center">{title}</h3>
+      <div className="space-y-4 flex flex-col">{children}</div>
     </div>
   );
 }

@@ -1,73 +1,67 @@
-# React + TypeScript + Vite
+# Magic Circle Generator
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A powerful, interactive web application for generating beautiful, mathematically precise magic circles, sigils, and mystical seals. Built with modern web technologies, this tool allows you to customize every aspect of your seal and export it as an SVG or high-resolution PNG.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Interactive Design**: Adjust symmetries, radii, line weights, and more via a sleek, sidebar UI.
+- **Vast Icon Library**: Includes built-in core stylistic sigils (e.g. Diamond, Star, Leaf, Interlock) and an integrated icon browser serving over 7,400+ Material Design Icons.
+- **Favorites System**: Star your favorite MDI icons directly within the browser, saving them quickly to localized storage.
+- **Design History**: Keep track of your workflows with the "Saved Designs" feature! Configuration schemas are persisted entirely in local storage.
+- **Local Express Backend**: Bootstraps automatically with Vite, allowing local fast-fetching of icon metadata, bypassing heavy front-end bundles.
+- **High-Fidelity Exports**: Download the magic seal in purely scalable SVG or beautifully rasterized PNG forms.
 
-## React Compiler
+## Technology Stack
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+- **Frontend**: React, TypeScript, Vite, Tailwind CSS, Framer Motion, Shadcn UI
+- **Backend / API**: Express, Node.js (Serves tag metadata and path data for 7400+ SVG icons)
 
-## Expanding the ESLint configuration
+## Getting Started
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+### Prerequisites
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Ensure you have Node.js (v18+) and npm installed on your machine.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+### Installation
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+1. Clone the repository and navigate into the project directory:
+   ```bash
+   cd magic-circle-generator
+   ```
+
+2. Install dependencies:
+   ```bash
+   npm install
+   ```
+
+### Running the Application Locally
+
+The project is configured using `concurrently` to start both the backend API server (for the icon browser) and the Vite frontend simultaneously.
+
+1. Start the development server:
+   ```bash
+   npm run dev
+   ```
+
+2. Open your browser and navigate to:
+   ```
+   http://localhost:5173
+   ```
+
+*(Note: The icon API runs locally on port 3001, but Vite proxies requests directly to it, so you only need to access port 5173).*
+
+### Building for Production
+
+To build the client application and statically bundle the Vite output:
+```bash
+npm run build
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+The output will be placed in the `dist` folder. Note that you may need to host the `/api/` endpoints separately if deploying the icon search functionally standalone!
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Usage Guide
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-```
+- **Global Settings**: Begin by choosing your overarching symmetry (e.g., 4, 5, 6, or 8 points) and general magic seal structures like line weights.
+- **Core Elements**: Choose between Squares, Diamonds, Hexes, and insert custom central sigils. Use the magic icon browser to search for virtually any rune or glyph.
+- **Node Elements**: Expand the circles! Add minor icons to structural points representing planetary elements or focus points. Adjust scale and style.
+- **Exporting**: Use the Top-Left portion of the panel to directly "Copy PNG" to your clipboard, or explicitly download the full "SVG" vectors!
